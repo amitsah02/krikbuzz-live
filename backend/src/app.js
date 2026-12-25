@@ -2,6 +2,7 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import authRoutes from "./routes/auth.js";
+import matchRoutes from "./routes/matches.js";
 import { handleError } from "./middleware/errors.js";
 
 const app = express();
@@ -21,6 +22,7 @@ app.get("/api/health", (req, res) => {
 });
 
 app.use("/api/auth", authRoutes);
+app.use("/api/matches", matchRoutes);
 app.use((req, res) => res.status(404).json({ error: "Not found" }));
 app.use(handleError);
 
