@@ -144,6 +144,7 @@ export function attachHub(server) {
 
     return {
         get groupCount() { return groups.size; },
+        hasViewers: matchId => groups.has(matchId),
         broadcast(matchId, event) {
             if (event.type === "ball") throw new Error("Use persisted ball events");
             const text = JSON.stringify({ ...event, matchId });

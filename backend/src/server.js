@@ -6,12 +6,17 @@ import { getJwtSecret } from "./config/auth.js";
 import User from "./models/User.js";
 import mongoose from "mongoose";
 import { attachHub } from "./websocket/hub.js";
+import { startSettlement } from "./services/settlement.js";
+import { startCommentary } from "./services/commentaryWorker.js";
+import { describeProviders } from "./services/aiProvider.js";
 import { initializeDemo, startSimulator, stopSimulator } from "./simulator/demo.js";
 
 const PORT = process.env.PORT || 5000;
 
 const server = http.createServer(app);
 let hub;
+let stopSettlement;
+let stopCommentary;
 
 const startServer = async () => {
     try {
@@ -20,7 +25,16 @@ const startServer = async () => {
         await User.init();
         await initializeDemo();
         hub = attachHub(server);
-        if (process.env.NODE_ENV !== "test") startSimulator();
+        app.locals.broadcast = hub.broadcast;
+        stopSettlement = await startSettlement(hub);
+        if (process.env.NODE_ENV !== "test") {
+            // The simulator never stops, but free AI quota covers under two hours of play a day.
+            // By default spend it only while somebody has the match open.
+            const isWatched = process.env.COMMENTARY_WATCHED_ONLY === "false" ? undefined : hub.hasViewers;
+            stopCommentary = startCommentary(hub, undefined, isWatched);
+            console.log(describeProviders());
+            startSimulator();
+        }
 
         server.listen(PORT, () => {
             console.log(`Server running on port ${PORT}`);
@@ -34,7 +48,8 @@ const startServer = async () => {
 
 async function shutdown() {
     const closed = new Promise(resolve => server.close(resolve));
-    await Promise.all([stopSimulator(), hub?.close(), closed]);
+    await Promise.all([stopSimulator(), stopCommentary?.(), hub?.close(), closed]);
+    await stopSettlement?.();
     await mongoose.disconnect();
 }
 

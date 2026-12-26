@@ -1,0 +1,15 @@
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { useAuth } from '../context/AuthContext.jsx'
+import { postChat } from '../services/matchService.js'
+import { errorMessage } from '../services/api.js'
+import Icon from './Icon.jsx'
+
+export default function FanChat({ matchId, messages = [] }) {
+  const { user } = useAuth()
+  const [text,setText] = useState('')
+  const [busy,setBusy] = useState(false)
+  const [error,setError] = useState('')
+  const send = async (event) => { event.preventDefault(); if (!text.trim() || busy) return; setBusy(true); setError(''); try { await postChat(matchId,text.trim()); setText('') } catch(err) { setError(errorMessage(err)) } finally { setBusy(false) } }
+  return <section className="surface overflow-hidden"><div className="border-b border-slate-100 px-5 py-5 sm:px-6"><p className="eyebrow mb-1 text-green-600">The crowd</p><h2 className="display-font mb-0 text-lg font-bold">Fan chat</h2></div><div role="log" aria-label="Fan messages" className="scrollbar-thin flex max-h-[340px] min-h-[210px] flex-col gap-4 overflow-y-auto px-5 py-5 sm:px-6">{messages.length ? messages.map((m,index)=><div key={m._id || index} className="flex shrink-0 gap-3"><span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-green-50 text-xs font-extrabold text-green-700">{(m.name || 'F')[0].toUpperCase()}</span><div className="min-w-0"><p className="text-xs font-extrabold text-slate-700">{m.name || 'Fan'} <span className="ml-1 font-normal text-slate-400">{m.createdAt ? new Date(m.createdAt).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}) : ''}</span></p><p className="mt-1 break-words text-[13px] leading-relaxed text-slate-600">{m.text}</p></div></div>) : <div className="m-auto text-center"><Icon name="chat" size={24} className="mx-auto mb-2 text-slate-300"/><p className="text-sm font-bold text-slate-700">Start the conversation</p><p className="mt-1 text-xs text-slate-400">Fan messages will appear here.</p></div>}</div><div className="border-t border-slate-100 p-4 sm:px-5">{user?.role==='fan' ? <form onSubmit={send} className="flex gap-2"><label htmlFor="chat-message" className="sr-only">Your message</label><input id="chat-message" className="form-field min-w-0 flex-1 !py-2.5 text-sm" placeholder="Say something to the crowd…" disabled={busy} value={text} onChange={e=>setText([...e.target.value].slice(0,300).join(''))}/><button type="submit" disabled={!text.trim()||busy} className="action-primary !px-3.5" aria-label="Send message"><Icon name="send" size={17}/></button></form> : <p className="text-center text-xs text-slate-500">{user ? 'Fan accounts can join the chat.' : <><Link className="font-bold text-green-600 hover:underline" to="/login">Log in</Link> to join the conversation.</>}</p>}{error && <p role="alert" className="mt-2 text-xs text-red-600">{error}</p>}<div className="mt-2 flex items-center justify-between gap-2 text-[10px] text-slate-400"><p>Be kind. Messages are moderated.</p>{user?.role==='fan'&&<span aria-live="polite" className="tabular-nums">{[...text].length}/300</span>}</div></div></section>
+}

@@ -164,3 +164,12 @@ test("oversized outgoing message triggers reconnect instead of silent loss", asy
     hub.broadcast("demo", { type: "test", data: "a".repeat(1048576) });
     expect((await once(ws, "close"))[0]).toBe(1013);
 });
+
+test("hasViewers follows the open sockets of each match", async () => {
+    expect(hub.hasViewers("demo")).toBe(false);
+    const { ws } = await connect("demo");
+    expect(hub.hasViewers("demo")).toBe(true);
+    expect(hub.hasViewers("other")).toBe(false);
+    ws.close();
+    await vi.waitFor(() => expect(hub.hasViewers("demo")).toBe(false));
+});

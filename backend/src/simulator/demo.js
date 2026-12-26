@@ -66,13 +66,17 @@ export function initializeDemo() {
     });
 }
 
+export function withMatch(matchId, work) {
+    return serialize(async () => work(await resume(matchId)));
+}
+
 export function deliver(matchId, input) {
     return serialize(async () => {
         const match = await resume(matchId);
         if (!match) return null;
         const { ball, next } = scoreDelivery(match, input ?? randomDelivery());
         const saved = await Ball.create(ball);
-        const stored = { ...ball, timestamp: saved.timestamp };
+        const stored = { ...ball, timestamp: saved.timestamp, commentaryStatus: saved.commentaryStatus };
         await checkpoint(stored, next);
         return stored;
     });

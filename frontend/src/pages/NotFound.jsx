@@ -1,0 +1,3 @@
+import { Link } from 'react-router-dom'
+import Icon from '../components/Icon.jsx'
+export default function NotFound(){return <div className="mx-auto max-w-md px-4 py-28 text-center"><span className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-2xl bg-green-50 text-green-600"><Icon name="ball" size={30}/></span><p className="eyebrow mb-2 text-green-600">404 · out of bounds</p><h1 className="display-font mb-3 text-3xl font-bold">This page missed the pitch.</h1><p className="mb-6 text-sm leading-relaxed text-slate-500">There’s nothing at this address. Head back to the match.</p><Link to="/" className="action-primary"><Icon name="back" size={16}/> Back to home</Link></div>}

@@ -14,19 +14,25 @@ async function currentSeq() {
     return matches.find(match => match.matchId === matchId).lastSeq;
 }
 
-async function until(condition) {
+async function until(stage, condition) {
     const deadline = Date.now() + 90000;
     while (!condition()) {
         if (failure) throw failure;
-        if (Date.now() > deadline) throw new Error("Timed out waiting for connections or deliveries");
+        if (Date.now() > deadline) {
+            const checkpoint = await currentSeq().catch(() => "unreachable");
+            const peers = clients.map(c => [c.id, c.ws.readyState, c.last]);
+            throw new Error(`Timeout during ${stage}. Server seq ${checkpoint}. [id,state,seq] ${JSON.stringify(peers)}`);
+        }
         await wait(10);
     }
     if (failure) throw failure;
 }
 
 function connect(client) {
-    url.searchParams.set("since", client.last);
-    const ws = new WebSocket(url, { handshakeTimeout: 10000 });
+    const endpoint = new URL(url);
+    endpoint.searchParams.set("since", client.last);
+    const ws = new WebSocket(endpoint, { handshakeTimeout: 10000 });
+    ws.once("upgrade", response => { client.family = response.socket.remoteFamily; });
     client.ws = ws;
     client.paused = false;
     ws.on("message", raw => {
@@ -58,10 +64,10 @@ try {
         clients.push(client);
         connect(client);
     }
-    await until(() => clients.every(c => c.ws.readyState === WebSocket.OPEN && c.last > initial));
-    console.log("50 clients connected and warmed up");
+    await until("warm-up", () => clients.every(c => c.ws.readyState === WebSocket.OPEN && c.last > initial));
+    console.log("50 clients connected and warmed up", [...new Set(clients.map(c => c.family))]);
     const baseline = await currentSeq();
-    await until(() => clients.every(c => c.last >= baseline + 10));
+    await until("live receipts", () => clients.every(c => c.last >= baseline + 10));
     const times = clients.flatMap(c => Array.from({ length: 10 }, (_, i) => c.times.get(baseline + i + 1)));
     times.sort((a, b) => a - b);
     const passed = times.every(ms => ms >= 0 && ms <= 1000);
@@ -76,12 +82,14 @@ try {
         c.paused = true;
         c.ws.close();
     }
-    await until(() => subset.every(c => c.ws.readyState === WebSocket.CLOSED));
+    await until("close", () => subset.every(c => c.ws.readyState === WebSocket.CLOSED));
     const target = Math.max(...subset.map(c => c.last)) + 3;
-    await until(() => clients.slice(10).every(c => c.last >= target));
+    await until("three new simulator deliveries", () => clients.slice(10).every(c => c.last >= target));
     const missed = subset.reduce((total, c) => total + target - c.last, 0);
     subset.forEach(connect);
-    await until(() => clients.every(c => c.last >= target + 1));
+    await until("replay", () => subset.every(c => c.last >= target));
+    console.log("Replay complete at", target, [...new Set(subset.map(c => c.family))]);
+    await until("first post-replay live delivery", () => clients.every(c => c.last >= target + 1));
     console.log(`10 reconnected clients recovered ${missed} missed receipts and continued in order`);
     if (!passed) throw new Error("Latency outside 0–1000 ms. Check server and client clocks.");
 } catch (error) {

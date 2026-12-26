@@ -16,7 +16,7 @@ Remove the three admin variables after use. The command creates a new account an
 
 ## Protect future routes
 
-Place authenticate followed by authorize("admin") before an admin handler. For shared access use authorize("fan", "admin"). The role comes from MongoDB on each request. No simulation route is registered.
+Place authenticate followed by authorize("admin") before an admin handler. For shared access use authorize("fan", "admin"). The role comes from MongoDB on each request. POST /api/matches/:id/simulate is an existing admin-only route guarded by authenticate and authorize("admin").
 
 Use User.create or document.save for password writes. Query updates bypass the password hashing hook.
 
