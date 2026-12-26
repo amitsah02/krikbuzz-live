@@ -1,3 +1,4 @@
+import { pushRoutes } from "./services/wicketPush.js";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
@@ -22,6 +23,7 @@ app.get("/api/health", (req, res) => {
 });
 
 app.use("/api/auth", authRoutes);
+app.use("/api/matches", pushRoutes);
 app.use("/api/matches", matchRoutes);
 app.use((req, res) => res.status(404).json({ error: "Not found" }));
 app.use(handleError);

@@ -1,3 +1,5 @@
+import { sendWicket } from "./services/wicketPush.js";
+import { matchEvents } from "./simulator/demo.js";
 import "dotenv/config";
 import http from "node:http";
 import app from "./app.js";
@@ -25,6 +27,7 @@ const startServer = async () => {
         await User.init();
         await initializeDemo();
         hub = attachHub(server);
+        matchEvents.on("ball", sendWicket);
         app.locals.broadcast = hub.broadcast;
         stopSettlement = await startSettlement(hub);
         if (process.env.NODE_ENV !== "test") {

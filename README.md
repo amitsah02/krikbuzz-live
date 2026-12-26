@@ -1,60 +1,90 @@
 # Krikbuzz Live
 
-A real-time cricket match centre with a persistent Express/MongoDB simulator and a React + Vite frontend.
+[Open the match centre](https://krikbuzz-live-j47n.onrender.com/matches/demo) · [All matches](https://krikbuzz-live-j47n.onrender.com/) · [API health](https://krikbuzz-live-api-9ajb.onrender.com/api/health) · [Architecture](ARCHITECTURE.md)
 
-- **Live app:** `<add your deployed frontend URL>`
-- **API / WebSocket:** `<add your deployed backend URL>` (`/api/health`, `/ws`)
-- Design and trade-offs: [ARCHITECTURE.md](ARCHITECTURE.md)
+Follow a simulated T20 between Falcons and Tigers. Each delivery changes the scoreboard, adds a commentary row and moves the next-over prediction window. The public match ID is `demo`. Upcoming fixtures and completed results on the homepage are illustrative.
 
-## Run locally
+## Try it in two minutes
 
-1. In `backend/`, run `npm ci`. Configure an ignored `backend/.env` from `backend/.env.example` with MongoDB `MONGO_URI`, a secret of at least 32 bytes in `JWT_SECRET`, and `CLIENT_URL=http://localhost:5173`. Configure [Groq or Gemini](backend/README.md#ai-providers) for moderated chat, commentary and grounded questions. Run `npm start` with a single simulator.
-2. In `frontend/`, run `npm ci`. The public frontend defaults to backend `http://localhost:5000` and WebSocket `ws://localhost:5000`; set `VITE_API_URL` and `VITE_WS_URL` in a local `.env` if different. Run `npm run dev` and open `http://localhost:5173`.
+1. Open the match in two tabs. Both receive the same numbered deliveries. Disconnect one tab for a few balls and reconnect to see ordered replay.
+2. Create a fan account, pick **0–5**, **6–10** or **11+** for the next eligible over, then check prediction history. An exact pick earns 10 points, an adjacent bucket earns 3. The first delivery locks the over, including a wide or no-ball.
+3. Ask “Who is the top scorer?” and then “What is tomorrow’s weather?” The first uses stored statistics. The second should be refused. On a supported browser, select **Ask by voice**, review the English transcript and send it. Speech processing depends on the browser and may use its online service.
+4. On a supported device, sign in and select **Wicket alerts · 30 min**. Approve notifications to receive Web Push with the match tab closed. Stop them from the same control. Alerts expire after 30 minutes, even if you sign out. One active device per account. Push delivery depends on the browser and OS.
+5. Load the production build online once and wait for a score. Install the app if offered, go offline and reopen it. The saved public scorecard shows its timestamp. Account data, chat and authenticated API responses are excluded from the offline cache.
 
-Run the tests with `npm test` in `backend/` and in `frontend/`.
+## How it works
 
-## Test logins
+React and Vite render the match centre. Express and the native `ws` hub share one HTTP server. MongoDB stores delivery sequences, scoreboard checkpoints, users, predictions and chat. The simulator normally produces a ball every two seconds. The sequence continues across innings, match cycles and restarts.
 
-| Role | Email | Password | How it is created |
-|---|---|---|---|
-| Admin | `admin@krikbuzz.test` | `Admin@12345` | `npm run create-admin` with `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` set |
-| Fan | `fan@krikbuzz.test` | `Fan@12345` | Sign up in the app, or `POST /api/auth/signup` |
+Clients reconnect with the last contiguous sequence they processed. The hub buffers new balls during the database replay, then drains the buffer in order. Chat, leaderboard and commentary events do not move the ball cursor.
 
-The always-live match has the id `demo`. It emits a ball every 2 seconds (`BALL_INTERVAL_MS`, 1 to 3000 ms) and loops forever.
+Groq or Gemini moderates chat, selects verified match facts for answers and writes batched commentary. The server validates commentary against delivery data. Quotas limit continuous AI coverage. By default, commentary generation runs while fans are watching. Pending and fallback lines are labelled separately. Failed moderation returns 503, abusive chat returns 422, and the sixth attempt within ten seconds returns 429.
 
-## Feature status
+## Local setup
 
-| ID | Requirement | Status |
-|---|---|---|
-| M1 | Auth and roles (fan and admin, enforced on the server) | Done |
-| M2 | Live feed: sequenced balls, scoreboard with legal-ball overs and run rate | Done |
-| M3 | Realtime WebSocket fan-out, reconnect with `since` replays missed balls in order | Done, with a 50-client load script (`npm run load:ws`) |
-| M4 | Predictions: locked when the over starts, one per fan per over, scored 10 and 3, live leaderboard | Done |
-| M5 | Fan chat: realtime, 5 messages per 10 s, AI moderation returns 422 | Done |
-| M6 | AI: one-line commentary per ball, and "Ask the match" grounded in stored data | Done |
-| M7 | Product quality: responsive UI, loading, empty and error states, keyboard and screen-reader basics | Done |
-| G1 | Scale the hub across 2 instances with Redis pub/sub | Not built (design in [ARCHITECTURE.md](ARCHITECTURE.md)) |
-| G2 | AI innings summary with 3 highlights | Not built |
-| Bonus | Push notifications, offline PWA, voice "Ask the match" | Not built |
+Use Node.js 24, npm and a separate development MongoDB database. Run one simulator per database. Sharing a database between local and hosted servers can produce sequence gaps because broadcasts are local to each process.
 
-## API contract
+From the repository root, in PowerShell:
 
-`GET /api/health`, `POST /api/auth/signup`, `POST /api/auth/login`, `GET /api/matches`, `GET /api/matches/:id/balls?since=`, `WS /ws?matchId=&since=`, `POST /api/matches/:id/predictions`, `GET /api/matches/:id/leaderboard`, `POST /api/matches/:id/chat`, `POST /api/matches/:id/ask`, and `POST /api/matches/:id/simulate` (admin only). See the [backend documentation](backend/README.md) for request and response shapes.
+```powershell
+cd backend
+npm ci
+Copy-Item .env.example .env
+```
 
-## AI usage log
+For a fresh checkout only, set these values in the ignored backend environment file before starting:
 
-**AI in the product** (server side, keys never reach the browser): Groq (primary) and Gemini (fallback), selected with `AI_PROVIDER` and `AI_FALLBACK_PROVIDER`.
+| Variable | Value |
+| --- | --- |
+| MONGO_URI | Development MongoDB URI including a database name, e.g. mongodb://127.0.0.1:27017/krikbuzz_dev |
+| JWT_SECRET | Random secret of at least 32 bytes |
+| CLIENT_URL | http://localhost:5173 |
+| AI_PROVIDER | groq or gemini |
+| GROQ_API_KEY or GEMINI_API_KEY | Server-side key for the selected provider |
 
-| Feature | What the model does | Guardrail |
-|---|---|---|
-| Commentary | Writes one line per ball from that ball's stored data | Background worker, never blocks the feed, deterministic fallback line |
-| Ask the match | Chooses which verified fact answers the question | Cannot write numbers, refuses unsupported or injection questions |
-| Chat moderation | Classifies each message as allowed or blocked | Fails closed (503) if the provider is down |
+Run `npm start` in backend. In another terminal from the root:
 
-**AI used to build this project:** `<list the tools and what you used them for, for example "Claude: scaffolding tests and docs, reviewed and edited by me">`
+```powershell
+cd frontend
+npm ci
+npm run dev
+```
 
-## Documentation
+The dev server proxies /api and /ws. For a production-like local check, set CLIENT_URL to http://localhost:4173, restart the backend and run `npm run build` followed by `npm run preview`. The service worker registers only in production builds. MongoDB persists a dedicated VAPID signing pair on first use. Restrict database access and protect backups.
 
-See [frontend documentation](frontend/README.md) for pages, architecture, testing, session storage and reconnect behavior. See [backend documentation](backend/README.md) for API contracts and the simulator, plus [predictions](backend/PREDICTIONS.md), [chat](backend/CHAT.md), [matches](backend/MATCHES.md) and [auth](backend/AUTH.md).
+## API quick reference
 
-No backend secrets should appear in frontend environment variables. The frontend consumes live data and does not fabricate cricket scores or chat results.
+Use the [backend origin](https://krikbuzz-live-api-9ajb.onrender.com). Send JSON and use `Authorization: Bearer <token>` for protected actions.
+
+| Method | Path | Access |
+| --- | --- | --- |
+| GET | /api/health, /api/matches | Public |
+| POST | /api/auth/signup, /api/auth/login | Public |
+| GET | /api/matches/demo/balls?since=42 | Public, strictly after 42 |
+| WebSocket | wss://krikbuzz-live-api-9ajb.onrender.com/ws?matchId=demo&since=42 | Public |
+| GET, POST | /api/matches/demo/predictions | Fan |
+| GET | /api/matches/demo/predictions/history | Own history |
+| GET | /api/matches/demo/leaderboard | Public |
+| GET, POST | /api/matches/demo/chat | Public read, fan write |
+| POST | /api/matches/demo/ask | Public |
+| GET, PUT, DELETE | /api/matches/demo/push | Signed-in key lookup, subscription and cancellation |
+| POST | /api/matches/demo/simulate | Admin |
+
+[Backend setup](backend/README.md) · [Frontend](frontend/README.md) · [Scoring](backend/MATCHES.md) · [Predictions](backend/PREDICTIONS.md) · [Chat](backend/CHAT.md) · [Authentication](backend/AUTH.md)
+
+## Verification and deployment
+
+- Backend: `npm test` uses isolated MongoDB instances. Set MONGOMS_SYSTEM_BINARY to a compatible mongod if automatic download is unavailable. Run `npm run load:ws -- "ws://localhost:5000/ws?matchId=demo"` for 50 clients, ten deliveries each and ten reconnects. Use synchronized clocks for remote latency measurements.
+- Frontend: `npm test`, `npm run lint`, `npm run build`. Voice and push tests simulate browser/provider APIs. Real device delivery needs a permission-enabled browser.
+- Render backend: root backend, build `npm ci`, start `npm start`, one instance, health path /api/health. Set CLIENT_URL to the exact frontend origin. Sleeping instances interrupt simulation.
+- Render static site: root frontend, build `npm ci && npm run build`, publish dist. Rewrite /* to /index.html for browser routes. Set VITE_API_URL and VITE_WS_URL to the backend HTTPS and WSS origins before building. Keep all credentials on the server.
+
+In one production run before the bonus features, all 500 receipts arrived within one second (p95 201 ms, max 202 ms) and ten reconnecting clients recovered 30 missed deliveries. This is a single measured run, not an uptime guarantee.
+
+## Reviewer accounts and AI usage log
+
+Create a fan through signup. To test admin-only simulation locally, set ADMIN_NAME, ADMIN_EMAIL and a unique ADMIN_PASSWORD in the backend environment, then run `npm run create-admin`. Keep admin credentials private. If you used example credentials from an earlier revision, change them before sharing access.
+
+ChatGPT helped plan the phases and troubleshoot deployment. Codex assisted with backend implementation, tests, integration review and the bonus features. Claude Code assisted with the React frontend, prediction history and browser testing. The deployed product uses configurable LLM providers for commentary, question handling and moderation as described above.
+
+The hub runs on a single instance. Redis scaling (G1) and the optional innings summary (G2) are outside this release.

@@ -1,7 +1,21 @@
 import api from './api'
 
 const path = id => `/api/matches/${encodeURIComponent(id)}`
-export async function listMatches() { return (await api.get('/api/matches')).data.matches }
+export async function listMatches() {
+  const { matches } = (await api.get("/api/matches")).data
+  const demo = matches.find(m => m.matchId === "demo")
+  if (demo) {
+    const { matchId, teams, scoreboard, stats, lastSeq } = demo
+    try {
+      const key = "krikbuzz.lastScore"
+      const old = JSON.parse(localStorage.getItem(key))
+      if (!old?.match || lastSeq >= old.match.lastSeq) {
+        localStorage.setItem(key, JSON.stringify({ match: { matchId, teams, scoreboard, stats, lastSeq }, at: demo.updatedAt ?? Date.now() }))
+      }
+    } catch { /* Storage may be disabled. Live scores still work. */ }
+  }
+  return matches
+}
 export async function getBalls(id, since = 0) { return (await api.get(`${path(id)}/balls`, { params: { since } })).data.balls }
 export async function getLeaderboard(id) { return (await api.get(`${path(id)}/leaderboard`)).data.leaderboard }
 export async function getChat(id, params = {}) { return (await api.get(`${path(id)}/chat`, { params })).data.messages }

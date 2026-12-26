@@ -86,4 +86,4 @@ Fix (good-to-have G1, not built): run N hub instances behind a load balancer. El
 
 ## Not implemented
 
-G1 (Redis scaling), G2 (innings summary) and the bonus items (push notifications, offline PWA, voice) are not built. See the feature table in the README.
+G1 (Redis scaling) and G2 (innings summary) are not implemented. The bonus features use a service worker for offline app assets and Web Push, local storage for public score snapshots, and browser speech recognition for editable questions. See the README for device requirements.
