@@ -2,39 +2,30 @@
 
 Krikbuzz Live is a Node/Express API with a WebSocket hub, a MongoDB store and a React (Vite) client. One backend process owns the ball simulator, the WebSocket fan-out, prediction settlement and AI commentary.
 
-## Diagram
+## Deployment and data flow
+
+The browser loads static files from Render and connects directly to the API service over HTTPS and WSS. The two services have separate origins. [server.js](backend/src/server.js) starts the simulator after database initialization and attaches the hub to the same HTTP server as Express.
 
 ```mermaid
-flowchart LR
-    subgraph Client["React + Vite client (mobile-first)"]
-        UI[Scoreboard, feed, predictions,\nleaderboard, chat, Ask the match]
-        WSC[useMatchSocket\nlastSeq + reconnect]
-    end
-    subgraph Server["Node / Express process"]
-        API[REST API\nauth, matches, predictions,\nchat, ask]
-        SIM[Ball simulator\ndemo match, 1 ball / 2 s]
-        BUS[matchEvents\nEventEmitter]
-        HUB[WebSocket hub\n/ws?matchId&since]
-        SET[Settlement worker]
-        COM[Commentary worker]
-        AI[aiProvider\nGroq / Gemini]
-    end
-    DB[(MongoDB\nusers, matches, balls,\npredictions, chat)]
-
-    UI -- HTTP + Bearer JWT --> API
-    WSC -- WebSocket --> HUB
-    SIM -- 1. insert Ball seq N --> DB
-    SIM -- 2. checkpoint Match.lastSeq --> DB
-    SIM -- 3. emit ball --> BUS
+flowchart TD
+    UI["React match centre"] -->|HTTPS| API["Express routes"]
+    UI <-->|WSS| HUB["WebSocket hub"]
+    UI <-->|Offline assets and alerts| SW["Service worker"]
+    API --> DB[(MongoDB Atlas)]
+    API -->|Moderation and fact selection| AI["Groq or Gemini"]
+    SIM["Demo simulator"] -->|Insert ball and checkpoint| DB
+    SIM -->|Emit ball| BUS["matchEvents"]
     BUS --> HUB
-    BUS --> SET
+    DB -->|Ordered replay| HUB
+    BUS --> SET["Prediction settlement"]
     SET --> DB
-    SET -- leaderboard event --> HUB
-    COM -- reads pending balls --> DB
+    SET -->|Leaderboard| HUB
+    COM["Commentary worker"] <-->|Read pending and store result| DB
     COM --> AI
-    API -- moderate, ask --> AI
-    API --> DB
-    HUB -- replay missed balls --> DB
+    COM -->|Commentary update| HUB
+    BUS --> PUSH["Wicket notifier"]
+    PUSH --> DB
+    PUSH -->|Web Push| SW
 ```
 
 ## Data model (MongoDB, Mongoose)
@@ -46,10 +37,32 @@ flowchart LR
 | `balls` | `matchId`, `seq`, innings, over, runs, extras, `isLegal`, `isWicket`, scoreboard snapshot, `commentary`, `commentaryStatus` | **unique `(matchId, seq)`**, so a sequence number can never repeat |
 | `predictions` | `userId`, `matchId`, cycle, innings, over, `bucket`, `status` (`pending`, `scored`, `void`), `points` | **unique `(userId, matchId, matchCycle, innings, over)`**, one prediction per fan per over |
 | `chats` | `matchId`, `userId`, `name`, `text` (at most 300 characters) | index `(matchId, createdAt, _id)` for paging |
+| `commentarybudgets` | Request and token usage, provider cooldowns | Namespaced keys, three-day TTL on creation time |
+| `pushkeys` | VAPID public and private keys | The demo key survives deployments. Only the public key is returned. |
+| `wicketsubscriptions` | User ID, endpoint, browser keys and expiry | Unique endpoint, one document per user, TTL cleanup |
+
+## Reconnect example
+
+```mermaid
+sequenceDiagram
+    participant C as Browser
+    participant H as Hub
+    participant D as MongoDB
+    C->>H: Reconnect with since=42
+    H->>H: Subscribe and buffer incoming deliveries
+    H->>D: Read seq greater than 42 in order
+    H->>H: Delivery 45 arrives during the query
+    D-->>H: Deliveries 43 and 44
+    H-->>C: 43 then 44
+    H-->>C: Drain 45 once
+    H-->>C: Continue with live delivery 46
+```
+
+If the database also returns 45, the hub removes that sequence from the buffer. A reconnect always starts from the last contiguous delivery the browser processed. Secondary events do not advance that cursor. See [hub.js](backend/src/websocket/hub.js) and [useMatchSocket.js](frontend/src/hooks/useMatchSocket.js).
 
 ## Request and data flows
 
-**Ball pipeline (M2, M3).** The simulator is serialized through one promise chain. For each delivery it (1) computes the scoreboard with the pure engine in `engine/cricket.js`, (2) inserts the ball with the next `seq`, (3) advances `Match.lastSeq` with a compare-and-set (`lastSeq: seq - 1`), then (4) emits the event on `matchEvents`. On boot it replays any ball that was inserted but not checkpointed, so a crash never loses or duplicates a delivery. Only legal balls count towards overs. The run rate is computed from legal balls.
+**Ball pipeline (M2, M3).** The simulator is serialized through one promise chain. For each delivery it (1) computes the scoreboard with the pure engine in `engine/cricket.js`, (2) inserts the ball with the next `seq`, (3) advances `Match.lastSeq` with a compare-and-set (`lastSeq: seq - 1`), then (4) emits the event on `matchEvents`. On boot it replays any ball that was inserted but not checkpointed, so the scoreboard can recover after an interrupted write. Only legal balls count towards overs. The run rate is computed from legal balls.
 
 **Fan-out and reconnect (M3).** A client opens `/ws?matchId=<id>&since=<seq>`. The hub subscribes it and buffers live balls in `ws.pending` while it reads the missed balls from MongoDB in batches of 100, in `seq` order. It then flushes the buffer and switches to live delivery with no `await` in between, so the replay and the live stream cannot interleave or skip. A client that falls behind, such as a slow socket or a sequence gap, is closed with code 1013 and told to reconnect with `since`. The REST endpoint `GET /api/matches/:id/balls?since=` returns the same data for clients without a socket.
 
@@ -69,8 +82,8 @@ Passwords are hashed with bcrypt. Tokens are HS256 JWTs that expire after 1 hour
 
 | Decision | Why | Cost |
 |---|---|---|
-| MongoDB as the source of truth, with the database `seq` as the ordering key | Replay is a simple `seq > since` query, and the unique index gives exactly-once storage | Replay reads hit the database |
-| Insert the ball first, then checkpoint, then broadcast | Crash-safe: a durable ball is always recovered and re-published | Two writes per ball |
+| MongoDB as the source of truth, with the database `seq` as the ordering key | Replay is a simple `seq > since` query, and the unique index rejects duplicate sequence keys | Replay reads hit the database |
+| Insert the ball first, then checkpoint, then broadcast | A missed broadcast can be recovered from the durable delivery log | Two writes per ball |
 | A pending buffer during replay | Guarantees no gap and no reorder for reconnecting clients | Extra memory per reconnecting client (capped at 1000) |
 | AI never produces facts | Prevents invented stats, and the feed does not depend on a provider | Ask the match answers a fixed set of question types |
 | Fail closed for moderation | Abuse cannot get through if the provider is down | Chat is unavailable during an AI outage |
@@ -83,6 +96,21 @@ Passwords are hashed with bcrypt. Tokens are HS256 JWTs that expire after 1 hour
 3. **In-memory state.** The chat limiter and the single-simulator assumption are per process.
 
 Fix (good-to-have G1, not built): run N hub instances behind a load balancer. Elect one simulator (a leader lock) that publishes balls to Redis pub/sub, and have each hub fan out to its own sockets. Serve recent replay from a Redis ring buffer of the last few hundred balls and fall back to MongoDB for older ones. Move the rate limiter to Redis and add a CDN in front of the static client.
+
+## Offline and notification behavior
+
+- [Vite](frontend/vite.config.js) injects hashed build assets into [the service worker](frontend/worker.js). Navigation tries the network first, then the cached HTML shell. API responses are excluded. A timestamped public snapshot in local storage lets a returning fan read the last score offline. A first visit still needs connectivity.
+- [The notifier](backend/src/services/wicketPush.js) skips non-wickets and events older than 30 seconds. It filters expired subscriptions before sending, independent of MongoDB cleanup. Push endpoints returning 404 or 410 are removed. Tapping the alert focuses or opens the match. Delivery is best effort and replay does not resend alerts.
+- Speech recognition produces editable text. Sending the transcript uses the same question endpoint and grounding checks as typing.
+
+## Operational checks
+
+| Symptom | First check |
+| --- | --- |
+| UI opens but never connects | Compare the compiled API and WebSocket origins with the service URL. Verify CLIENT_URL and check the API health response after wake-up. |
+| A scoreboard advances but a fan misses sequences | Ensure only one simulator writes to the database. Compare the last client cursor with the REST replay before reconnecting. |
+| Commentary says Match update | Inspect commentaryStatus, viewer gating, provider availability and quota. A fallback is a deterministic description of a delivery. |
+| Moderation returns 503 | Check provider configuration and cooldowns. Rejected requests are not published. |
 
 ## Not implemented
 

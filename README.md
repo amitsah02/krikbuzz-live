@@ -4,6 +4,30 @@
 
 Follow a simulated T20 between Falcons and Tigers. Each delivery changes the scoreboard, adds a commentary row and moves the next-over prediction window. The public match ID is `demo`. Upcoming fixtures and completed results on the homepage are illustrative.
 
+## Reviewer guide
+
+| Entry point | Use |
+| --- | --- |
+| [Web app](https://krikbuzz-live-j47n.onrender.com/matches/demo) | Open in a private window to follow the score without signing in. |
+| [REST API](https://krikbuzz-live-api-9ajb.onrender.com/api/matches) | Run contract checks against `https://krikbuzz-live-api-9ajb.onrender.com`. The static site serves HTML for browser routes. |
+| WebSocket | Connect to `wss://krikbuzz-live-api-9ajb.onrender.com/ws?matchId=demo&since=LAST_SEQ`. Replace LAST_SEQ with the last delivery received. |
+| Configuration | [Backend example](backend/.env.example) · [Frontend example](frontend/.env.example) |
+
+**Test login.** Choose **Join now**, use a unique address and a new password (at least eight characters, at most 72 UTF-8 bytes), then sign out and log in with the same details. This creates a fan with independent prediction history. There is no shared privileged login. For local admin testing, see [Reviewer accounts](#reviewer-accounts-and-ai-usage-log).
+
+## Feature status
+
+| Area | Implemented behavior | Verification or limitation |
+| --- | --- | --- |
+| M1 · Authentication | Signup, login, bearer tokens and role checks | Anonymous simulation returns 401. A fan cannot create an admin through signup. |
+| M2 · Score | Stored deliveries, legal balls, runs, wickets and run rate | [Scoring tests](backend/src/engine/cricket.test.js) cover the engine. Render can pause the simulator while the free service sleeps. |
+| M3 · Realtime | Sequenced delivery and ordered catch-up | See the measured runs below. The latest 50-client run did not complete. |
+| M4 · Predictions | Locking, duplicate protection, settlement and live standings | [Prediction tests](backend/src/predictions.test.js) and browser settlement checks. |
+| M5 · Chat | Live messages, rate limit and moderation | Mocked abuse returns 422. A provider quota error previously returned 503 during integration testing. |
+| M6 · AI | Background commentary and fact-based Q&A | Top scorer and off-topic refusal worked live. A recent sample of 51 deliveries had fallback commentary throughout. Continuous AI generation remains unverified. |
+| M7 · UX | Responsive tabs, loading and recovery states | Mobile and desktop browser checks plus [component and hook tests](frontend/src/tests). |
+| Bonus | Offline scorecard, voice questions and wicket alerts | Offline reload tested locally. Voice capture and push delivery require real-device verification. |
+
 ## Try it in two minutes
 
 1. Open the match in two tabs. Both receive the same numbered deliveries. Disconnect one tab for a few balls and reconnect to see ordered replay.
@@ -72,6 +96,31 @@ Use the [backend origin](https://krikbuzz-live-api-9ajb.onrender.com). Send JSON
 
 [Backend setup](backend/README.md) · [Frontend](frontend/README.md) · [Scoring](backend/MATCHES.md) · [Predictions](backend/PREDICTIONS.md) · [Chat](backend/CHAT.md) · [Authentication](backend/AUTH.md)
 
+### Reproduce a replay check
+
+Run this in PowerShell. Starting near the current score keeps the response small even after many match cycles.
+
+```powershell
+$api = "https://krikbuzz-live-api-9ajb.onrender.com"
+Invoke-RestMethod "$api/api/health"
+$match = (Invoke-RestMethod "$api/api/matches").matches | Where-Object matchId -eq "demo"
+$since = [Math]::Max(0, [long]$match.lastSeq - 3)
+(Invoke-RestMethod "$api/api/matches/demo/balls?since=$since").balls |
+  Select-Object seq, innings, over, isLegal, totalRuns, commentaryStatus
+```
+
+Expect consecutive sequence numbers starting at `$since + 1`. More deliveries can arrive between the two requests. WebSocket delivery messages carry `type: "ball"` and the same sequence numbers.
+
+### JSON request bodies
+
+| Action | Example |
+| --- | --- |
+| Signup | `{"email":"your-address@example.com","password":"<unique password>","name":"Fan"}` |
+| Login | Use the same email and password. Both auth endpoints return `token` and `user`. |
+| Prediction | `{"innings":1,"over":3,"bucket":"6-10"}` · Read the current target from GET predictions first. A locked or duplicate pick returns 409. |
+| Chat | `{"text":"Great over!"}` |
+| Ask | `{"question":"Who is the top scorer?"}` returns an `answer` string. |
+
 ## Verification and deployment
 
 - Backend: `npm test` uses isolated MongoDB instances. Set MONGOMS_SYSTEM_BINARY to a compatible mongod if automatic download is unavailable. Run `npm run load:ws -- "ws://localhost:5000/ws?matchId=demo"` for 50 clients, ten deliveries each and ten reconnects. Use synchronized clocks for remote latency measurements.
@@ -79,7 +128,13 @@ Use the [backend origin](https://krikbuzz-live-api-9ajb.onrender.com). Send JSON
 - Render backend: root backend, build `npm ci`, start `npm start`, one instance, health path /api/health. Set CLIENT_URL to the exact frontend origin. Sleeping instances interrupt simulation.
 - Render static site: root frontend, build `npm ci && npm run build`, publish dist. Rewrite /* to /index.html for browser routes. Set VITE_API_URL and VITE_WS_URL to the backend HTTPS and WSS origins before building. Keep all credentials on the server.
 
-In one production run before the bonus features, all 500 receipts arrived within one second (p95 201 ms, max 202 ms) and ten reconnecting clients recovered 30 missed deliveries. This is a single measured run, not an uptime guarantee.
+In one production run before the bonus features, all 500 receipts arrived within one second (p95 201 ms, max 202 ms) and ten reconnecting clients recovered 30 missed deliveries. After deploying `7b25c56`, a two-client check delivered 20/20 receipts within one second (p95 298 ms, max 302 ms). A separate reconnect recovered sequences 20997–21006 in order and continued live. The 50-client rerun encountered socket disconnects during connection setup. These samples do not establish sustained capacity.
+
+To repeat the production test, run the following from `backend/` with the local simulator stopped.
+
+```powershell
+npm run load:ws -- "wss://krikbuzz-live-api-9ajb.onrender.com/ws?matchId=demo"
+```
 
 ## Reviewer accounts and AI usage log
 
